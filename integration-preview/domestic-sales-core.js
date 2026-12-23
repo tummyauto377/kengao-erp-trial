@@ -1,5 +1,6 @@
-function remainingKg(material,sales,batch,id) {
-  return Number(material.weight)-sales.filter(s=>s.batch===batch&&s.material===id).reduce((sum,s)=>sum+Number(s.weight),0);
+function remainingKg(material,sales,batch,id,containers=[]) {
+  const shipped=containers.filter(c=>c.status==='已出貨').flatMap(c=>c.lines||[]).filter(x=>x.batch===batch&&x.material===id).reduce((sum,x)=>sum+Number(x.weight),0);
+  return Number(material.weight)-shipped-sales.filter(s=>s.batch===batch&&s.material===id).reduce((sum,s)=>sum+Number(s.weight),0);
 }
 function validSale(s,remaining) {
   return Number.isFinite(Number(s.weight))&&Number(s.weight)>0&&Number(s.weight)<=remaining+1e-8&&Number.isFinite(Number(s.unit))&&Number(s.unit)>=0&&s.unit!=='';

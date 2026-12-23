@@ -14,7 +14,7 @@
     const partial=[...db.orders,...db.expenses].filter(x=>x.payment==='部分付款' && (!f||x.date>=f.start)).length;
     let sales=[];try{sales=JSON.parse(localStorage.getItem('kengo-preview-domestic-sales-v1')||'[]')}catch{};
     const balance=f?yenBalance({opening:f.opening,start:f.start,incomes:f.incomes||[],orders:db.orders,expenses:db.expenses,sales}):null;
-    document.querySelector('#costSummary').innerHTML=`<div class="record"><span>原採購持有成本（已知部分，未扣國內販售）</span><b>¥ ${money(stock.total)}</b></div><div class="record"><span>目前可用採購資金（日圓）</span><b>${balance===null?'尚未設定日圓期初資金':'¥ '+money(balance)}</b></div>`+(stock.uncertain.length?`<p class="sub">⚠ ${stock.uncertain.length} 筆採購有部分入庫、出貨數量缺漏或數量不符，尚未計入成本；請先補正。</p>`:'')+(partial?`<p class="sub">⚠ ${partial} 筆部分付款尚未扣除，請人工確認。</p>`:'');
+    document.querySelector('#costSummary').innerHTML=`<div class="record"><span>原採購持有成本（已知部分，未扣新版貨櫃或國內販售）</span><b>¥ ${money(stock.total)}</b></div><div class="record"><span>目前可用採購資金（日圓）</span><b>${balance===null?'尚未設定日圓期初資金':'¥ '+money(balance)}</b></div>`+(stock.uncertain.length?`<p class="sub">⚠ ${stock.uncertain.length} 筆採購有部分入庫、出貨數量缺漏或數量不符，尚未計入成本；請先補正。</p>`:'')+(partial?`<p class="sub">⚠ ${partial} 筆部分付款尚未扣除，請人工確認。</p>`:'');
     document.querySelector('#incomeRows').innerHTML=f?(f.incomes||[]).map((x,i)=>`<div class="record"><span>其他日圓收入 ${esc(x.date)}</span><span>¥ ${money(x.amount)}　<button class="btn danger" type="button" data-income="${i}">刪除</button></span></div>`).join(''):'';
   };
   panel.addEventListener('click',e=>{
