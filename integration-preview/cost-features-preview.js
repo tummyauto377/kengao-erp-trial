@@ -60,18 +60,68 @@
     }
     return originalSubmit.call(this,e);
   };
-  const toolbar=document.querySelector('#expenses .toolbar'), scan=document.createElement('button'), file=document.createElement('input');
-  scan.className='btn';scan.type='button';scan.textContent='📷 拍照掃描收據';file.type='file';file.accept='image/*';file.setAttribute('capture','environment');file.hidden=true;toolbar.append(scan,file);scan.onclick=()=>file.click();
-  file.onchange=async()=>{
-    const image=file.files?.[0];if(!image)return;scan.disabled=true;scan.textContent='辨識中，首次載入可能較久…';
+  const toolbar=document.querySelector('#expenses .toolbar'),scan=document.createElement('button'),gallery=document.createElement('button'),file=document.createElement('input');
+  scan.className=gallery.className='btn';scan.type=gallery.type='button';scan.textContent='📷 拍照掃描收據';gallery.textContent='選擇照片辨識';file.type='file';file.accept='image/*';file.hidden=true;toolbar.append(scan,gallery,file);
+  scan.onclick=()=>{file.setAttribute('capture','environment');file.click()};gallery.onclick=()=>{file.removeAttribute('capture');file.click()};
+  async function prepareReceiptImage(file){
+    const url=URL.createObjectURL(file),img=new Image();
     try{
-      if(!window.Tesseract) await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';s.onload=resolve;s.onerror=reject;document.head.appendChild(s)});
-      const result=await window.Tesseract.recognize(image,'jpn+chi_tra+eng');
-      const data=parseReceipt(result.data.text);window.openEdit('expenses');const f=document.querySelector('#editorForm');
-      if(data.date)f.elements.date.value=data.date;if(data.name)f.elements.name.value=data.name;if(data.amount)f.elements.amount.value=data.amount;
-      alert('辨識完成。請核對日期、項目、金額與幣別（本系統支出為日圓），確認後按儲存。照片不會附加至支出紀錄。');
-    }catch(err){alert('無法辨識收據，請檢查網路後重試，或手動新增支出。')}
-    finally{scan.disabled=false;scan.textContent='📷 拍照掃描收據';file.value=''}
+      await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=url});
+      const w=img.naturalWidth,h=img.naturalHeight;if(!w||!h)throw Error('invalid image');
+      const scale=Math.min(3200/Math.max(w,h),Math.sqrt(6000000/(w*h)),Math.max(1,1400/Math.min(w,h)));
+      const color=document.createElement('canvas');color.width=Math.max(1,Math.round(w*scale));color.height=Math.max(1,Math.round(h*scale));
+      const ctx=color.getContext('2d',{willReadFrequently:true});ctx.fillStyle='#fff';ctx.fillRect(0,0,color.width,color.height);ctx.drawImage(img,0,0,color.width,color.height);
+      const gray=document.createElement('canvas');gray.width=color.width;gray.height=color.height;const g=gray.getContext('2d',{willReadFrequently:true});
+      g.drawImage(color,0,0);const data=g.getImageData(0,0,gray.width,gray.height),px=data.data,hist=new Uint32Array(256);
+      for(let i=0;i<px.length;i+=4){const v=Math.round(0.299*px[i]+0.587*px[i+1]+0.114*px[i+2]);px[i]=px[i+1]=px[i+2]=v;hist[v]++}
+      const count=px.length/4;let low=0,high=255,total=0;while(low<255&&(total+=hist[low])<count*.02)low++;total=0;while(high>0&&(total+=hist[high])<count*.02)high--;
+      if(high-low>=35)for(let i=0;i<px.length;i+=4){const v=Math.max(0,Math.min(255,Math.round((px[i]-low)*255/(high-low))));px[i]=px[i+1]=px[i+2]=v}
+      g.putImageData(data,0,0);return {color,gray,release(){color.width=color.height=gray.width=gray.height=1}};
+    }finally{URL.revokeObjectURL(url)}
+  }
+  async function recognizeReceipt(engine,image,reportProgress){
+    let prepared=null,worker=null;
+    const results=[],raw=[];
+    try{
+      try{prepared=await prepareReceiptImage(image)}catch{}
+      worker=await engine.createWorker(['jpn','eng'],1,{logger:reportProgress});
+      await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.AUTO||'3',preserve_interword_spaces:'1'});
+      const first=await worker.recognize(prepared?.gray||image);raw.push(first.data.text||'');results.push(parseReceipt(first.data.text));
+      if(!results[0].amount||results[0].ambiguous||Number(first.data.confidence)<75){
+        try{
+          if(!results[0].amount)await worker.reinitialize(['jpn','eng','chi_tra'],1);
+          await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.SPARSE_TEXT||'11',preserve_interword_spaces:'1'});
+          const second=await worker.recognize(prepared?.color||image);raw.push(second.data.text||'');results.push(parseReceipt(second.data.text));
+        }catch{/* keep the first recognizable result and require review */}
+      }
+      return {data:mergeReceiptPasses(results),raw};
+    }finally{if(worker)try{await worker.terminate()}catch{}if(prepared)prepared.release()}
+  }
+  function showReceiptReview(data,raw){
+    window.openEdit('expenses');const f=document.querySelector('#editorForm');
+    if(data.date)f.elements.date.value=data.date;if(data.name)f.elements.name.value=data.name;
+    f.elements.amount.value=data.amount?String(data.amount):'';f.elements.amount.required=true;f.elements.amount.min='0';
+    const review=document.createElement('div');review.className='field full';
+    const note=document.createElement('p');note.style.color=data.amount?'#24663c':'#ae3146';
+    note.textContent=data.foreignCurrency?'偵測到非日圓幣別標記，金額未自動填入，請先核對或換算。':data.amount?'已找出 '+data.amountLabel+' 的候選實付金額，請核對收據再儲存。':'無法確定唯一實付金額，請選擇候選或自行填寫，不會任意填入。';
+    note.textContent+=' 日期、項目及日圓幣別也請核對。';
+    review.appendChild(note);
+    if(data.candidates?.length&&!data.foreignCurrency){
+      const label=document.createElement('label');label.textContent='其他辨識候選（點選帶入金額）';
+      const select=document.createElement('select');const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='請選擇候選金額';select.appendChild(placeholder);
+      for(const c of data.candidates){const opt=document.createElement('option');opt.value=String(c.amount);opt.textContent='¥ '+Number(c.amount).toLocaleString('zh-TW')+' · '+c.label+'（'+c.line.slice(0,80)+'）';select.appendChild(opt)}
+      select.onchange=()=>{if(select.value)f.elements.amount.value=select.value};label.appendChild(select);review.appendChild(label);
+    }
+    const details=document.createElement('details'),summary=document.createElement('summary'),original=document.createElement('textarea');summary.textContent='查看收據辨識原文';original.readOnly=true;original.rows=8;original.style.cssText='width:100%;font:14px/1.5 system-ui,sans-serif;white-space:pre-wrap';original.value=raw.filter(Boolean).join('\n\n--- 第二次辨識 ---\n\n')||'沒有讀取到文字，請重新拍照或手動登錄。';details.append(summary,original);review.appendChild(details);document.querySelector('#editorFields').appendChild(review);
+  }
+  file.onchange=async()=>{
+    const image=file.files?.[0];if(!image)return;scan.disabled=gallery.disabled=true;scan.textContent='辨識中，首次載入可能較久…';
+    try{
+      if(!window.Tesseract)await new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=resolve;s.onerror=reject;document.head.appendChild(s)});
+      const result=await recognizeReceipt(window.Tesseract,image,m=>{if(m.status==='recognizing text'&&Number.isFinite(m.progress))scan.textContent='辨識中 '+Math.round(m.progress*100)+'%'});
+      showReceiptReview(result.data,result.raw);
+    }catch(err){alert('收據辨識未完成，請確認收據正向、光線清楚並填滿畫面後重試，或手動新增支出。')}
+    finally{scan.disabled=gallery.disabled=false;scan.textContent='📷 拍照掃描收據';file.value=''}
   };
   dashboard();
 })();
