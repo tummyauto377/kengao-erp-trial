@@ -50,19 +50,19 @@
     function view(v){$$('.view').forEach(x=>x.classList.toggle('active',x.id===v));$$('[data-view]').forEach(x=>x.classList.toggle('active',x.dataset.view===v));$('#title').textContent=({'dashboard':'本月總覽','orders':'採購單','expenses':'每日支出','monthly':'月支出報表','shipments':'貨櫃出貨','master':'主檔管理'})[v]}$$('[data-view]').forEach(x=>x.onclick=()=>view(x.dataset.view));$('#newOrder').onclick=$('#quickOrder').onclick=()=>openEdit('orders');$('#newExpense').onclick=$('#quickExpense').onclick=()=>openEdit('expenses');$('#newShipment').onclick=$('#quickShipment').onclick=()=>openEdit('shipments');$('#newSupplier').onclick=()=>openEdit('suppliers');$('#newItem').onclick=()=>openEdit('items');$('#cancelEdit').onclick=()=>$('#editor').close();$('#orderSearch').oninput=renderOrders;$('#expenseSearch').oninput=renderExpenses;$('#reportMonth').onchange=()=>{dashboard();monthly()};
     function csv(name,h,r){const q=x=>'"'+String(x??'').replaceAll('"','""')+'"',a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+[h,...r].map(x=>x.map(q).join(',')).join('\r\n')],{type:'text/csv'}));a.download=name;a.click();URL.revokeObjectURL(a.href)}$('#exportOrders').onclick=()=>csv('採購單.csv',['單號','日期','供應商','品項','數量','日圓','台幣','入庫','付款'],db.orders.map(x=>[x.id,x.date,x.supplier,x.item,x.qty,amount(x),twd(x),x.received,x.payment]));$('#exportExpenses').onclick=()=>csv('每日支出.csv',['單號','日期','項目','分類','金額','付款','備註'],db.expenses.map(x=>[x.id,x.date,x.name,x.category,x.amount,x.payment,x.note]));$('#exportMonthly').onclick=$('#exportMonth').onclick=()=>csv(`本月收支_${$('#reportMonth').value}.csv`,['類型','單號','日期','項目','台幣金額'],[...orders().map(x=>['採購',x.id,x.date,x.item,twd(x)]),...expenses().map(x=>['支出',x.id,x.date,x.name,x.amount])]);$('#exportShipments').onclick=()=>csv('貨櫃出貨.csv',['出貨單','貨櫃','出貨日','目的地','品項','重量','運費','狀態'],db.shipments.map(x=>[x.id,x.container,x.date,x.destination,x.contents,x.weight,x.freight,x.status]));render();
   </script>
-  <script src="cost.js?v=20261225-4"></script>
-  <script src="domestic-sales-core.js?v=20261225-4"></script>
-  <script src="container-inventory-core.js?v=20261225-4"></script>
-  <script src="cost-features-preview.js?v=20261225-4"></script>
-  <script src="inventory-integration-preview.js?v=20261225-4"></script>
-  <script src="market-tabs-preview.js?v=20261225-4"></script>
-  <script src="domestic-sales-preview.js?v=20261225-4"></script>
-  <script src="item-average-filter.js?v=20261225-4"></script>
-  <script src="container-inventory-preview.js?v=20261225-4"></script>
-  <script src="domestic-sales-summary.js?v=20261225-4"></script>
-  <script src="overview-funds.js?v=20261225-4"></script>
-  <script src="expense-partners-core.js?v=20261225-4"></script>
-  <script src="expense-partners-preview.js?v=20261225-4"></script>
+  <script src="cost.js?v=20261225-5"></script>
+  <script src="domestic-sales-core.js?v=20261225-5"></script>
+  <script src="container-inventory-core.js?v=20261225-5"></script>
+  <script src="cost-features-preview.js?v=20261225-5"></script>
+  <script src="inventory-integration-preview.js?v=20261225-5"></script>
+  <script src="market-tabs-preview.js?v=20261225-5"></script>
+  <script src="domestic-sales-preview.js?v=20261225-5"></script>
+  <script src="item-average-filter.js?v=20261225-5"></script>
+  <script src="container-inventory-preview.js?v=20261225-5"></script>
+  <script src="domestic-sales-summary.js?v=20261225-5"></script>
+  <script src="overview-funds.js?v=20261225-5"></script>
+  <script src="expense-partners-core.js?v=20261225-5"></script>
+  <script src="expense-partners-preview.js?v=20261225-5"></script>
 </body>
 </html>
 
