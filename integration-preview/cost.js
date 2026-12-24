@@ -94,6 +94,8 @@ function receiptDate(lines){
   }
   return '';
 }
+function genericExpenseName(category){return ({'過路費':'道路通行費','油費':'加油費','運費':'運費','維修':'車輛維修／保養','餐費':'餐費'})[category]||''}
+function tollRouteName(route,station=''){return route+'通行費'+(station&&route!=='三瀨隧道'?'（'+station+'）':'')}
 function receiptMetadata(lines){
   const all=lines.join('\n');
   const toll=/有料道路|通行券|通行料金|通行料|料金所|料金徴収所|通行費/.test(all);
@@ -111,8 +113,14 @@ function receiptMetadata(lines){
   const merchant=merchantCandidates.length===1?merchantCandidates[0]:merchantCandidates.length===0?brand:'';
   const road=lines.map(x=>x.match(/^現金\s*(.+?)(?:\s*[¥￥\\])/)).find(m=>m&&/(?:高速|道路|トンネル)$/.test(m[1]))?.[1]?.trim()||'';
   const place=lines.find(x=>x.length<=70&&!/通行券|領収書|ありがとう|登録番号|電話|TEL|〒|停止|ください|[¥￥]|\d{3}/.test(x)&&/(?:トンネル|有料道路|料金徴収所|料金所)/.test(x))||'';
+  const station=category==='過路費'?(lines.map(x=>x.match(/^料金所\s*([一-龯ぁ-んァ-ヶ]{2,12})$/)).find(m=>m&&!/では|停止|ください|電話|問合/.test(m[1]))?.[1]||''):'';
+  const routeHints=category==='過路費'?[
+    ...(/都市高速/.test(all)?['都市高速']:[]),
+    ...(/前原道路/.test(all)?['前原道路']:[]),
+    ...(/三[瀬瀨]トンネル/.test(all)||(/瀬トンネル有料道路/.test(all)&&merchant==='佐賀県道路公社')?['三瀨隧道']:[])
+  ]:[];
   let name='';
-  if(category==='過路費'){const route=road||place.replace(/^料金所\s*/,'').replace(/(?:有料道路|料金徴収所|料金所|通行料金|通行料)\s*$/,'').trim();name=route?route+'通行費':'道路通行費';if(/^(?:三瀬|三瀨)トンネル$/.test(route)||(route==='瀬トンネル'&&merchant==='佐賀県道路公社'))name='三瀨隧道通行費'}
+  if(category==='過路費'){const route=road||place.replace(/^料金所\s*/,'').replace(/(?:有料道路|料金徴収所|料金所|通行料金|通行料)\s*$/,'').trim();name=route?route+'通行費':'道路通行費';if(/^(?:三瀬|三瀨)トンネル$/.test(route)||(route==='瀬トンネル'&&merchant==='佐賀県道路公社'))name='三瀨隧道通行費';if(routeHints.length===1)name=tollRouteName(routeHints[0],station);else if(routeHints.length>1)name='道路通行費'}
   if(category==='油費')name='加油費';
   if(category==='運費')name='運費';
   if(category==='維修')name='車輛維修／保養';
@@ -124,7 +132,7 @@ function receiptMetadata(lines){
     ['電子支付',methodLines.some(x=>/^(?:お支払(?:い)?方法[:： ]*)?(?:電子マネー|交通系IC|PayPay|Suica|PASMO|QUICPay|楽天ペイ)(?:[:：\s¥￥\\]|\d|$)/i.test(x))],
     ['轉帳',methodLines.some(x=>/^(?:お支払(?:い)?方法[:： ]*)?(?:銀行振込|振込|口座振替)(?:[:：\s¥￥\\]|\d|$)/.test(x))]
   ].filter(x=>x[1]);
-  return {toll,category,merchant,name,paymentMethod:methods.length===1?methods[0][0]:''};
+  return {toll,category,merchant,name,routeHints,station,paymentMethod:methods.length===1?methods[0][0]:''};
 }
 function parseReceipt(text){
   const lines=receiptLines(text),metadata=receiptMetadata(lines);
@@ -182,7 +190,7 @@ function parseReceipt(text){
   const ranked=[...distinct.values()].sort((a,b)=>b.score-a.score);
   const foreign=/(?:NT\$|\bTWD\b|\bUSD\b|\bEUR\b|\bKRW\b)/i.test(lines.join(' '));
   const top=ranked[0],next=ranked[1],certain=!foreign&&top&&top.score>=80&&(!next||top.score-next.score>=8);
-  return {date:receiptDate(lines),name:metadata.name,merchant:metadata.merchant,category:metadata.category,paymentMethod:metadata.paymentMethod,amount:certain?top.amount:0,amountLabel:certain?top.label:'',candidates:ranked.slice(0,10),ambiguous:!!(top&&!certain),foreignCurrency:foreign};
+  return {date:receiptDate(lines),name:metadata.name,merchant:metadata.merchant,category:metadata.category,routeHints:metadata.routeHints,station:metadata.station,paymentMethod:metadata.paymentMethod,amount:certain?top.amount:0,amountLabel:certain?top.label:'',candidates:ranked.slice(0,10),ambiguous:!!(top&&!certain),foreignCurrency:foreign};
 }
 function mergeReceiptPasses(results){
   const rows=results.filter(Boolean);if(!rows.length)return parseReceipt('');
@@ -195,6 +203,16 @@ function mergeReceiptPasses(results){
   const reliable=!conflict&&best.amount?rows.filter(r=>r.amount===best.amount):[];
   const unique=(list,key)=>[...new Set(list.map(r=>r[key]).filter(Boolean))];
   const consistent=key=>{const good=unique(reliable,key);if(good.length)return good.length===1?good[0]:'';const values=unique(rows,key);return values.length===1?values[0]:''};
-  return {date:consistent('date'),name:consistent('name'),merchant:consistent('merchant'),category:consistent('category'),paymentMethod:consistent('paymentMethod'),amount:conflict?0:best.amount,amountLabel:conflict?'':best.amountLabel,candidates:[...ranked.values()].sort((a,b)=>b.score-a.score).slice(0,10),ambiguous:conflict||(!best.amount&&ranked.size>0),foreignCurrency};
+  const category=consistent('category'),generic=genericExpenseName(category);
+  let name=consistent('name');
+  if(category&&generic){
+    const relevant=rows.filter(r=>r.category===category);
+    const routeHints=[...new Set(relevant.flatMap(r=>r.routeHints||[]))];
+    if(category==='過路費'&&routeHints.length){
+      if(routeHints.length===1&&!conflict){const stations=unique(relevant,'station');name=tollRouteName(routeHints[0],stations.length===1?stations[0]:'')}
+      else name=generic;
+    }else if(!name||name===generic){const moreSpecific=unique(relevant,'name').filter(n=>n!==generic);name=moreSpecific.length===1&&!conflict?moreSpecific[0]:generic}
+  }
+  return {date:consistent('date'),name,merchant:consistent('merchant'),category,paymentMethod:consistent('paymentMethod'),amount:conflict?0:best.amount,amountLabel:conflict?'':best.amountLabel,candidates:[...ranked.values()].sort((a,b)=>b.score-a.score).slice(0,10),ambiguous:conflict||(!best.amount&&ranked.size>0),foreignCurrency};
 }
 if(typeof module!=='undefined') module.exports={availableFunds,inventory,parseReceipt,mergeReceiptPasses,receiptCropBounds,receiptAdaptivePixels};
