@@ -80,7 +80,7 @@ function buildDailyReport({date,orders=[],expenses=[],sales=[],containers=[],leg
   const root=document.querySelector('#dashboard');if(!root)return;
   const panel=document.createElement('article');panel.className='card';panel.id='dailyTextReport';panel.style.margin='12px 0';
   panel.innerHTML='<div class="head"><div><h3>每日營運文字日報</h3><span class="sub">採購、出貨、國內販售與一般開支，依日期統整</span></div></div><div class="form"><label class="field">日報日期（日本時間）<input type="date" id="dailyReportDate"></label><div class="actions"><button type="button" class="btn primary" id="makeDailyReport">一鍵產生文字日報</button><button type="button" class="btn" id="copyDailyReport" disabled>複製日報</button><button type="button" class="btn" id="exportPrivateBackup">下載完整帳務備份</button></div></div><textarea id="dailyReportText" readonly rows="12" style="width:100%;padding:12px;border:1px solid #ded4f1;border-radius:10px;resize:vertical;font:14px/1.6 system-ui,sans-serif" aria-label="每日營運文字日報" placeholder="選擇日期後產生文字日報"></textarea><p class="sub" id="dailyReportStatus">報告於本機產生，不會自動上傳或更改帳務資料。</p>';
-  root.insertBefore(panel,root.querySelector('#kpis'));
+  const kpis=root.querySelector('#kpis');const reportHost=kpis?.parentElement||root;reportHost.insertBefore(panel,kpis||null);
   const date=panel.querySelector('#dailyReportDate'),output=panel.querySelector('#dailyReportText'),status=panel.querySelector('#dailyReportStatus'),copy=panel.querySelector('#copyDailyReport');
   date.value=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
   function read(key,fallback){const raw=localStorage.getItem(key);return raw===null?fallback:JSON.parse(raw)}
