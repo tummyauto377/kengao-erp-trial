@@ -19,6 +19,45 @@ function inventory(orders,shipments) {
   }
   return {total,uncertain};
 }
+function receiptCropBounds(width,height,pixels){
+  if(!Number.isInteger(width)||!Number.isInteger(height)||width<12||height<12||pixels.length<width*height*4)return null;
+  const size=width*height,mask=new Uint8Array(size),queue=new Int32Array(size);
+  for(let p=0;p<size;p++){
+    const i=p*4,r=pixels[i],g=pixels[i+1],b=pixels[i+2],hi=Math.max(r,g,b),lo=Math.min(r,g,b);
+    if(pixels[i+3]>127&&lo>=85&&hi-lo<=Math.max(21,hi*.26))mask[p]=1;
+  }
+  let best=null;
+  for(let start=0;start<size;start++){
+    if(mask[start]!==1)continue;
+    let n=0,tail=1,minX=width,maxX=0,minY=height,maxY=0;queue[0]=start;mask[start]=2;
+    while(n<tail){const p=queue[n++],x=p%width,y=(p/width)|0;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+      const push=q=>{if(mask[q]===1){mask[q]=2;queue[tail++]=q}};
+      if(x>0)push(p-1);if(x<width-1)push(p+1);if(y>0)push(p-width);if(y<height-1)push(p+width);
+    }
+    if(!best||tail>best.count){const rows=new Uint32Array(height);for(let i=0;i<tail;i++){const p=queue[i];rows[(p/width)|0]++}best={count:tail,minX,maxX,minY,maxY,rows};}
+  }
+  if(!best)return null;
+  const peakY=Math.max(...best.rows);
+  while(best.minY<best.maxY&&best.rows[best.minY]<peakY*.42)best.minY++;
+  while(best.maxY>best.minY&&best.rows[best.maxY]<peakY*.42)best.maxY--;
+  const w=best.maxX-best.minX+1,h=best.maxY-best.minY+1,area=w*h;
+  if(w<width*.24||h<height*.18||area<size*.10||area>size*.94||best.count/area<.40||w/h<.18||w/h>4)return null;
+  const padX=Math.max(2,Math.round(w*.035)),padY=Math.max(2,Math.round(h*.035));
+  const x=Math.max(0,best.minX-padX),y=Math.max(0,best.minY-padY),right=Math.min(width,best.maxX+1+padX),bottom=Math.min(height,best.maxY+1+padY);
+  return {x:x/width,y:y/height,w:(right-x)/width,h:(bottom-y)/height};
+}
+
+function receiptAdaptivePixels(width,height,pixels){
+  const size=width*height;if(!size||size>6000000||pixels.length<size*4)return pixels;
+  const luminance=new Uint8Array(size),stride=width+1,integral=new Uint32Array(stride*(height+1));
+  for(let y=0;y<height;y++){let row=0;for(let x=0;x<width;x++){const p=y*width+x,i=p*4,v=Math.round(.299*pixels[i]+.587*pixels[i+1]+.114*pixels[i+2]);luminance[p]=v;row+=v;integral[(y+1)*stride+x+1]=integral[y*stride+x+1]+row}}
+  const radius=Math.max(8,Math.round(Math.min(width,height)*.025));
+  for(let y=0;y<height;y++){const y0=Math.max(0,y-radius),y1=Math.min(height,y+radius+1);
+    for(let x=0;x<width;x++){const x0=Math.max(0,x-radius),x1=Math.min(width,x+radius+1),sum=integral[y1*stride+x1]-integral[y0*stride+x1]-integral[y1*stride+x0]+integral[y0*stride+x0],mean=sum/((y1-y0)*(x1-x0)),p=y*width+x,i=p*4,v=Math.max(0,Math.min(255,Math.round(255-(mean-luminance[p])*4)));pixels[i]=pixels[i+1]=pixels[i+2]=v}
+  }
+  return pixels;
+}
+
 function receiptLines(text){
   return String(text||'').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g,'').split(/\r?\n/).map(x=>x.trim().replace(/([一-龯ぁ-んァ-ヶ])\s+(?=[一-龯ぁ-んァ-ヶ])/g,'$1')).map(x=>x.replace(/(\d)\s*,\s*(?=\d)/g,'$1,')).map(x=>x.replace(/([¥￥\\$])\s*(\d{1,3}(?:,\s*\d(?:[ \t]*\d){2})+)(?=\s*(?:円|JPY|元)?\s*[-−–—ー]?\s*$)/gi,(_,mark,digits)=>mark+digits.replace(/[ \t]+/g,''))).map(x=>x.replace(/([¥￥\\$])\s*(\d+(?: +\d+)+)(?=\s*(?:円|JPY|元)?\s*[-−–—ー]?\s*$)/gi,(_,mark,digits)=>{const parts=digits.split(/ +/);return parts.every(p=>p.length===1)||(parts[0].length<=3&&parts.slice(1).every(p=>p.length===3))?mark+parts.join(''):mark+digits})).filter(Boolean);
 }
@@ -73,7 +112,7 @@ function receiptMetadata(lines){
   const road=lines.map(x=>x.match(/^現金\s*(.+?)(?:\s*[¥￥\\])/)).find(m=>m&&/(?:高速|道路|トンネル)$/.test(m[1]))?.[1]?.trim()||'';
   const place=lines.find(x=>x.length<=70&&!/通行券|領収書|ありがとう|登録番号|電話|TEL|〒|停止|ください|[¥￥]|\d{3}/.test(x)&&/(?:トンネル|有料道路|料金徴収所|料金所)/.test(x))||'';
   let name='';
-  if(category==='過路費'){const route=road||place.replace(/^料金所\s*/,'').replace(/(?:有料道路|料金徴収所|料金所|通行料金|通行料)\s*$/,'').trim();name=route?route+'通行費':'道路通行費'}
+  if(category==='過路費'){const route=road||place.replace(/^料金所\s*/,'').replace(/(?:有料道路|料金徴収所|料金所|通行料金|通行料)\s*$/,'').trim();name=route?route+'通行費':'道路通行費';if(/^(?:三瀬|三瀨)トンネル$/.test(route)||(route==='瀬トンネル'&&merchant==='佐賀県道路公社'))name='三瀨隧道通行費'}
   if(category==='油費')name='加油費';
   if(category==='運費')name='運費';
   if(category==='維修')name='車輛維修／保養';
@@ -128,6 +167,14 @@ function parseReceipt(text){
         tokens=receiptMoneyTokens(next);score-=3;shown=line+' / '+next;
       }
     }
+    // Sparse OCR can emit the amount before the label, on its own line.
+    // Do not accept distant or unlabeled numbers, cash tender, or change.
+    if(cashAllowed&&!tokens.length&&cashLabel.test(m[0])&&!after.trim()&&i>0){
+      const prev=lines[i-1];
+      if(/^[\s¥￥\\]*[¥￥\\]\s*\d+(?:[, ]\d{3})*\s*(?:円)?\s*[-−–—ー]?\s*$/.test(prev)){
+        tokens=receiptMoneyTokens(prev).filter(t=>t.marked);score-=3;shown=prev+' / '+line;
+      }
+    }
     if(cashAllowed&&cashLabel.test(m[0]))tokens=tokens.filter(t=>t.marked);
     if(tokens.length)add(tokens,score,m[0],shown);
   }
@@ -143,7 +190,11 @@ function mergeReceiptPasses(results){
   const ranked=new Map();for(const r of rows)for(const c of r.candidates||[]){if(!ranked.has(c.amount)||ranked.get(c.amount).score<c.score)ranked.set(c.amount,c)}
   const foreignCurrency=rows.some(x=>x.foreignCurrency);
   const conflict=foreignCurrency||amounts.length>1||rows.some(x=>x.ambiguous&&x.candidates.some(c=>c.score>=80&&x.candidates[0].score-c.score<8&&c.amount!==best.amount));
-  const consistent=key=>{const values=[...new Set(rows.map(r=>r[key]).filter(Boolean))];return values.length===1?values[0]:''};
+  // Prefer metadata from passes with a confirmed, matching amount; partial
+  // low-quality passes must not erase a complete reading from a stronger pass.
+  const reliable=!conflict&&best.amount?rows.filter(r=>r.amount===best.amount):[];
+  const unique=(list,key)=>[...new Set(list.map(r=>r[key]).filter(Boolean))];
+  const consistent=key=>{const good=unique(reliable,key);if(good.length)return good.length===1?good[0]:'';const values=unique(rows,key);return values.length===1?values[0]:''};
   return {date:consistent('date'),name:consistent('name'),merchant:consistent('merchant'),category:consistent('category'),paymentMethod:consistent('paymentMethod'),amount:conflict?0:best.amount,amountLabel:conflict?'':best.amountLabel,candidates:[...ranked.values()].sort((a,b)=>b.score-a.score).slice(0,10),ambiguous:conflict||(!best.amount&&ranked.size>0),foreignCurrency};
 }
-if(typeof module!=='undefined') module.exports={availableFunds,inventory,parseReceipt,mergeReceiptPasses};
+if(typeof module!=='undefined') module.exports={availableFunds,inventory,parseReceipt,mergeReceiptPasses,receiptCropBounds,receiptAdaptivePixels};
