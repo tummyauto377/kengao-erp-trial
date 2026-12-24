@@ -68,15 +68,26 @@
     try{
       await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=url});
       const w=img.naturalWidth,h=img.naturalHeight;if(!w||!h)throw Error('invalid image');
-      const scale=Math.min(3200/Math.max(w,h),Math.sqrt(6000000/(w*h)),Math.max(1,1400/Math.min(w,h)));
+      const scale=Math.min(2800/Math.max(w,h),Math.sqrt(3500000/(w*h)),Math.max(1,1400/Math.min(w,h)));
       const color=document.createElement('canvas');color.width=Math.max(1,Math.round(w*scale));color.height=Math.max(1,Math.round(h*scale));
       const ctx=color.getContext('2d',{willReadFrequently:true});ctx.fillStyle='#fff';ctx.fillRect(0,0,color.width,color.height);ctx.drawImage(img,0,0,color.width,color.height);
-      const gray=document.createElement('canvas');gray.width=color.width;gray.height=color.height;const g=gray.getContext('2d',{willReadFrequently:true});
-      g.drawImage(color,0,0);const data=g.getImageData(0,0,gray.width,gray.height),px=data.data,hist=new Uint32Array(256);
+      // Detect a light, relatively neutral paper region at low resolution;
+      // preserve the full image for another pass if the crop misses anything.
+      const probe=document.createElement('canvas'),ratio=Math.min(1,320/Math.max(color.width,color.height));
+      probe.width=Math.max(1,Math.round(color.width*ratio));probe.height=Math.max(1,Math.round(color.height*ratio));
+      const pc=probe.getContext('2d',{willReadFrequently:true});pc.drawImage(color,0,0,probe.width,probe.height);
+      const bounds=receiptCropBounds(probe.width,probe.height,pc.getImageData(0,0,probe.width,probe.height).data);
+      let focus=color;
+      if(bounds){focus=document.createElement('canvas');const x=Math.floor(bounds.x*color.width),y=Math.floor(bounds.y*color.height),cw=Math.min(color.width-x,Math.ceil(bounds.w*color.width)),ch=Math.min(color.height-y,Math.ceil(bounds.h*color.height));focus.width=cw;focus.height=ch;focus.getContext('2d').drawImage(color,x,y,cw,ch,0,0,cw,ch)}
+      probe.width=probe.height=1;
+      const adaptive=document.createElement('canvas');const as=Math.min(1,Math.sqrt(2600000/(focus.width*focus.height)));adaptive.width=Math.max(1,Math.round(focus.width*as));adaptive.height=Math.max(1,Math.round(focus.height*as));
+      const ac=adaptive.getContext('2d',{willReadFrequently:true});ac.drawImage(focus,0,0,adaptive.width,adaptive.height);const ap=ac.getImageData(0,0,adaptive.width,adaptive.height);receiptAdaptivePixels(adaptive.width,adaptive.height,ap.data);ac.putImageData(ap,0,0);
+      const gray=document.createElement('canvas');gray.width=focus.width;gray.height=focus.height;const g=gray.getContext('2d',{willReadFrequently:true});
+      g.drawImage(focus,0,0);const data=g.getImageData(0,0,gray.width,gray.height),px=data.data,hist=new Uint32Array(256);
       for(let i=0;i<px.length;i+=4){const v=Math.round(0.299*px[i]+0.587*px[i+1]+0.114*px[i+2]);px[i]=px[i+1]=px[i+2]=v;hist[v]++}
       const count=px.length/4;let low=0,high=255,total=0;while(low<255&&(total+=hist[low])<count*.02)low++;total=0;while(high>0&&(total+=hist[high])<count*.02)high--;
       if(high-low>=35)for(let i=0;i<px.length;i+=4){const v=Math.max(0,Math.min(255,Math.round((px[i]-low)*255/(high-low))));px[i]=px[i+1]=px[i+2]=v}
-      g.putImageData(data,0,0);return {color,gray,release(){color.width=color.height=gray.width=gray.height=1}};
+      g.putImageData(data,0,0);return {color,gray,adaptive,focused:!!bounds,release(){for(const c of [color,focus,gray,adaptive])c.width=c.height=1}};
     }finally{URL.revokeObjectURL(url)}
   }
   async function recognizeReceipt(engine,image,reportProgress){
@@ -85,18 +96,17 @@
     try{
       try{prepared=await prepareReceiptImage(image)}catch{}
       worker=await engine.createWorker(['jpn','eng'],1,{logger:reportProgress});
-      await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.AUTO||'3',preserve_interword_spaces:'1'});
-      const first=await worker.recognize(prepared?.gray||image);raw.push(first.data.text||'');results.push(parseReceipt(first.data.text));
-      if(!results[0].amount||results[0].ambiguous||Number(first.data.confidence)<75){
-        // A receipt surrounded by table/background can be mistaken for several
-        // text regions. Try a single block with Japanese before changing languages.
+      await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.SINGLE_BLOCK||'6',preserve_interword_spaces:'1'});
+      const first=await worker.recognize(prepared?.adaptive||prepared?.gray||image);raw.push(first.data.text||'');results.push(parseReceipt(first.data.text));
+      if(!results[0].amount||!results[0].name||!results[0].date||!results[0].merchant||results[0].ambiguous||Number(first.data.confidence)<75){
         try{
-          await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.SINGLE_BLOCK||'6',preserve_interword_spaces:'1'});
-          const second=await worker.recognize(prepared?.gray||image);raw.push(second.data.text||'');results.push(parseReceipt(second.data.text));
+          await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.SPARSE_TEXT||'11',preserve_interword_spaces:'1'});
+          const second=await worker.recognize(prepared?.adaptive||prepared?.gray||image);raw.push(second.data.text||'');results.push(parseReceipt(second.data.text));
         }catch{/* retain available recognition */}
-        if(!mergeReceiptPasses(results).amount){
+        const merged=mergeReceiptPasses(results);
+        if(!merged.amount||!merged.name||!merged.date){
           try{
-            if(!results.some(r=>r.amount))await worker.reinitialize(['jpn','eng','chi_tra'],1);
+            if(!merged.amount&&!results.some(r=>r.category||r.merchant))await worker.reinitialize(['jpn','eng','chi_tra'],1);
             await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.SPARSE_TEXT||'11',preserve_interword_spaces:'1'});
             const third=await worker.recognize(prepared?.color||image);raw.push(third.data.text||'');results.push(parseReceipt(third.data.text));
           }catch{/* manual review remains available */}
