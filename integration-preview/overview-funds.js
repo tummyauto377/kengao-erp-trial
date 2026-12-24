@@ -68,7 +68,7 @@ function buildDailyReport({date,orders=[],expenses=[],sales=[],containers=[],leg
   out.push('','四、一般開支｜'+todayExpenses.length+' 筆');
   const currency=x=>x.currency||'JPY',cc=(v,c)=>v===null?'金額待確認':(c==='JPY'?'¥':c==='TWD'?'NT$':c+' ')+fmt(v);
   if(!todayExpenses.length)line('無紀錄');
-  for(const e of todayExpenses)line([e.category||'其他',e.name||'未填項目',cc(number(e.amount),currency(e)),e.payment||'付款待確認'].join('｜'));
+  for(const e of todayExpenses)line([e.category||'其他',e.name||'未填項目',...(e.merchant?['商家：'+e.merchant]:[]),cc(number(e.amount),currency(e)),e.payment||'付款待確認',...(e.paymentMethod?['方式：'+e.paymentMethod]:[])].join('｜'));
   for(const c of [...new Set(todayExpenses.map(currency))])out.push('開支合計（'+c+'）：'+cc(sum(todayExpenses.filter(e=>currency(e)===c),e=>number(e.amount)),c));
   if(todayExpenses.some(e=>number(e.amount)===null))out.push('部分開支金額待確認。');
   if(stock){out.push('','五、目前庫存快照（產生日報當下、非歷史月底）','庫存剩餘總重（已確認）：'+weight(stock.inventoryKg),'可裝櫃商品重量（已確認）：'+weight(stock.loadableKg));if(stock.pendingWeightCount||stock.partialCount||stock.legacyCount||stock.unlinkedCount)out.push('備註：部分庫存重量或入庫／出貨連動待核對，不列入未確認重量。')}
