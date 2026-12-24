@@ -1,9 +1,14 @@
+function purchaseWeightKg(order){
+  const explicit=order.rawWeightKg;
+  const raw=explicit===undefined||explicit===null||String(explicit).trim()===''?(String(order.unitType||'').toUpperCase()==='KG'?Number(order.qty):NaN):Number(explicit);
+  return Number.isFinite(raw)&&raw>0?raw:null;
+}
 function calculateInventory({orders=[],processing={},containers=[],sales=[],legacy=[]}){
   const rows=[];
   for(const order of orders){
     if(!order.id)continue;
     const entries=Array.isArray(processing[order.id])?processing[order.id]:[];
-    const raw=Number(order.rawWeightKg),knownRaw=Number.isFinite(raw)&&raw>0;
+    const raw=purchaseWeightKg(order),knownRaw=raw!==null;
     const used=entries.reduce((n,x)=>n+Number(x.weight||0),0);
     const legacyUnknown=legacy.some(x=>x.purchaseId===order.id&&['已出貨','已到港','完成'].includes(x.status));
     let materials=entries.filter(x=>x.kind==='可販售'&&x.id);
@@ -18,6 +23,12 @@ function calculateInventory({orders=[],processing={},containers=[],sales=[],lega
   }
   return rows;
 }
+function rawPurchaseEditAllowed({order,next,sales=[],containers=[]}){
+  const links=[...sales,...containers.flatMap(c=>c.lines||[])].filter(x=>x.batch===order.id&&x.material==='__raw__');
+  if(!links.length)return true;
+  const needed=links.reduce((s,x)=>s+Number(x.weight),0),weight=purchaseWeightKg(next);
+  return next.received==='已入庫'&&next.processingMode==='不需處理'&&weight!==null&&Number.isFinite(needed)&&weight+1e-8>=needed;
+}
 function annualContainers(containers,year){return containers.filter(c=>String(c.date||'').slice(0,4)===String(year));}
 function canShip(lines,rows){
   if(!Array.isArray(lines)||!lines.length)return false;
@@ -25,4 +36,4 @@ function canShip(lines,rows){
   for(const line of lines){const w=Number(line.weight);if(!line.batch||!line.material||!Number.isFinite(w)||w<=0)return false;const key=JSON.stringify([line.batch,line.material]);totals.set(key,(totals.get(key)||0)+w)}
   return [...totals].every(([key,weight])=>{const [batch,material]=JSON.parse(key),row=rows.find(x=>x.batch===batch&&x.material===material);return row&&row.remaining!==null&&weight<=row.remaining+1e-8});
 }
-if(typeof module!=='undefined')module.exports={calculateInventory,annualContainers,canShip};
+if(typeof module!=='undefined')module.exports={calculateInventory,annualContainers,canShip,purchaseWeightKg,rawPurchaseEditAllowed};
