@@ -110,17 +110,24 @@ function receiptMetadata(lines){
   const merchantLines=lines.filter(x=>x.length<=80&&!/お支払|ご利用|ありがとう|領収書|登録番号|電話|TEL|〒|https?:|消費税|合計|[¥￥]|役務|現金/.test(x));
   const merchantCandidates=[...new Set(merchantLines.filter(x=>!/\d{3}|停止|ください|お問い合わせ|お問合せ/.test(x)&&/道路公社|道路株式会社|(?:株式会社|有限会社|合同会社)|[一-龯ぁ-んァ-ヶA-Za-z]{2,}(?:商店|商事|石油|商会|郵便局)$/.test(x)))];
   const brand=merchantLines.find(x=>/NEXCO\s*(?:中日本|西日本|東日本)/.test(x))||'';
-  const merchant=merchantCandidates.length===1?merchantCandidates[0]:merchantCandidates.length===0?brand:'';
+  // NEXCO prints the operator logo and region/customer-service text separately.
+  // Require both the brand and an unambiguous region marker; don't infer from a phone number.
+  const west=category==='過路費'&&/NEXCO/i.test(all)&&/西日本(?:お客さま|お客様|高速道路|[ \t]*$)/m.test(all)&&!/NEXCO\s*(?:東日本|中日本)|(?:東日本|中日本)お客(?:さま|様)/.test(all);
+  const merchant=merchantCandidates.length===1?merchantCandidates[0]:merchantCandidates.length===0?(west?'西日本高速道路株式会社':brand):'';
   const road=lines.map(x=>x.match(/^現金\s*(.+?)(?:\s*[¥￥\\])/)).find(m=>m&&/(?:高速|道路|トンネル)$/.test(m[1]))?.[1]?.trim()||'';
   const place=lines.find(x=>x.length<=70&&!/通行券|領収書|ありがとう|登録番号|電話|TEL|〒|停止|ください|[¥￥]|\d{3}/.test(x)&&/(?:トンネル|有料道路|料金徴収所|料金所)/.test(x))||'';
-  const station=category==='過路費'?(lines.map(x=>x.match(/^料金所\s*([一-龯ぁ-んァ-ヶ]{2,12})$/)).find(m=>m&&!/では|停止|ください|電話|問合/.test(m[1]))?.[1]||''):'';
+  const validStation=x=>/^[一-龯ぁ-んァ-ヶ]{2,12}$/.test(x)&&!/では|停止|ください|電話|問合|お客|領収|通行|現金|料金|ありがとう/.test(x);
+  const station=category==='過路費'?(lines.map((x,i)=>{
+    const match=x.match(/^料金所\s*(.*)$/);if(!match)return '';
+    const v=match[1].trim()||lines[i+1]||'';return validStation(v)?v:'';
+  }).find(Boolean)||''):'';
   const routeHints=category==='過路費'?[
     ...(/都市高速/.test(all)?['都市高速']:[]),
     ...(/前原道路/.test(all)?['前原道路']:[]),
     ...(/三[瀬瀨]トンネル/.test(all)||(/瀬トンネル有料道路/.test(all)&&merchant==='佐賀県道路公社')?['三瀨隧道']:[])
   ]:[];
   let name='';
-  if(category==='過路費'){const route=road||place.replace(/^料金所\s*/,'').replace(/(?:有料道路|料金徴収所|料金所|通行料金|通行料)\s*$/,'').trim();name=route?route+'通行費':'道路通行費';if(/^(?:三瀬|三瀨)トンネル$/.test(route)||(route==='瀬トンネル'&&merchant==='佐賀県道路公社'))name='三瀨隧道通行費';if(routeHints.length===1)name=tollRouteName(routeHints[0],station);else if(routeHints.length>1)name='道路通行費'}
+  if(category==='過路費'){const placeName=place.replace(/^料金所\s*/,'').replace(/(?:有料道路|料金徴収所|料金所|通行料金|通行料)\s*$/,'').trim();const route=road||station||(/^[一-龯ぁ-んァ-ヶ]{2,30}$/.test(placeName)&&!/入口|料金所|停止|ください/.test(placeName)?placeName:'');name=route?route+'通行費':'道路通行費';if(/^(?:三瀬|三瀨)トンネル$/.test(route)||(route==='瀬トンネル'&&merchant==='佐賀県道路公社'))name='三瀨隧道通行費';if(routeHints.length===1)name=tollRouteName(routeHints[0],station);else if(routeHints.length>1)name='道路通行費'}
   if(category==='油費')name='加油費';
   if(category==='運費')name='運費';
   if(category==='維修')name='車輛維修／保養';
@@ -177,10 +184,13 @@ function parseReceipt(text){
     }
     // Sparse OCR can emit the amount before the label, on its own line.
     // Do not accept distant or unlabeled numbers, cash tender, or change.
-    if(cashAllowed&&!tokens.length&&cashLabel.test(m[0])&&!after.trim()&&i>0){
+    const reverseCash=cashAllowed&&!tokens.length&&cashLabel.test(m[0])&&!after.trim();
+    const reverseToll=metadata.toll&&/^[|:：\s]*通行料金[|:：\s]*$/.test(line);
+    if((reverseCash||reverseToll)&&i>0){
       const prev=lines[i-1];
       if(/^[\s¥￥\\]*[¥￥\\]\s*\d+(?:[, ]\d{3})*\s*(?:円)?\s*[-−–—ー]?\s*$/.test(prev)){
-        tokens=receiptMoneyTokens(prev).filter(t=>t.marked);score-=3;shown=prev+' / '+line;
+        const prior=receiptMoneyTokens(prev).filter(t=>t.marked);
+        if(prior.length){if(!tokens.length)score-=3;tokens=[...tokens,...prior];shown=prev+' / '+line+(shown!==line?' / '+shown:'')}
       }
     }
     if(cashAllowed&&cashLabel.test(m[0]))tokens=tokens.filter(t=>t.marked);
