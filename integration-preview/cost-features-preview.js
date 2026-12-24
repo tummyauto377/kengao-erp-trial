@@ -88,23 +88,46 @@
       await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.AUTO||'3',preserve_interword_spaces:'1'});
       const first=await worker.recognize(prepared?.gray||image);raw.push(first.data.text||'');results.push(parseReceipt(first.data.text));
       if(!results[0].amount||results[0].ambiguous||Number(first.data.confidence)<75){
+        // A receipt surrounded by table/background can be mistaken for several
+        // text regions. Try a single block with Japanese before changing languages.
         try{
-          if(!results[0].amount)await worker.reinitialize(['jpn','eng','chi_tra'],1);
-          await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.SPARSE_TEXT||'11',preserve_interword_spaces:'1'});
-          const second=await worker.recognize(prepared?.color||image);raw.push(second.data.text||'');results.push(parseReceipt(second.data.text));
-        }catch{/* keep the first recognizable result and require review */}
+          await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.SINGLE_BLOCK||'6',preserve_interword_spaces:'1'});
+          const second=await worker.recognize(prepared?.gray||image);raw.push(second.data.text||'');results.push(parseReceipt(second.data.text));
+        }catch{/* retain available recognition */}
+        if(!mergeReceiptPasses(results).amount){
+          try{
+            if(!results.some(r=>r.amount))await worker.reinitialize(['jpn','eng','chi_tra'],1);
+            await worker.setParameters({tessedit_pageseg_mode:engine.PSM?.SPARSE_TEXT||'11',preserve_interword_spaces:'1'});
+            const third=await worker.recognize(prepared?.color||image);raw.push(third.data.text||'');results.push(parseReceipt(third.data.text));
+          }catch{/* manual review remains available */}
+        }
       }
       return {data:mergeReceiptPasses(results),raw};
     }finally{if(worker)try{await worker.terminate()}catch{}if(prepared)prepared.release()}
   }
   function showReceiptReview(data,raw){
     window.openEdit('expenses');const f=document.querySelector('#editorForm');
-    if(data.date)f.elements.date.value=data.date;if(data.name)f.elements.name.value=data.name;
+    f.elements.date.value=data.date||'';f.elements.date.required=true;
+    f.elements.name.value=data.name||'';f.elements.name.required=true;
+    if(f.elements.merchant)f.elements.merchant.value=data.merchant||'';
+    const selectSuggested=(field,suggestion,fallback='')=>{
+      if(!field)return false;
+      const opts=Array.from(field.options||[]);
+      if(suggestion&&opts.some(o=>o.value===suggestion)){field.value=suggestion;return true}
+      if(opts.some(o=>o.value===fallback))field.value=fallback;
+      else if(opts.some(o=>o.value===''))field.value='';
+      return false;
+    };
+    const categorySuggested=selectSuggested(f.elements.category,data.category);
+    const methodSuggested=selectSuggested(f.elements.paymentMethod,data.paymentMethod,'未填');
+    if(f.elements.category&&Array.from(f.elements.category.options||[]).some(o=>o.value===''))f.elements.category.required=true;
     f.elements.amount.value=data.amount?String(data.amount):'';f.elements.amount.required=true;f.elements.amount.min='0';
     const review=document.createElement('div');review.className='field full';
     const note=document.createElement('p');note.style.color=data.amount?'#24663c':'#ae3146';
     note.textContent=data.foreignCurrency?'偵測到非日圓幣別標記，金額未自動填入，請先核對或換算。':data.amount?'已找出 '+data.amountLabel+' 的候選實付金額，請核對收據再儲存。':'無法確定唯一實付金額，請選擇候選或自行填寫，不會任意填入。';
-    note.textContent+=' 日期、項目及日圓幣別也請核對。';
+    note.textContent+=' 日期、項目、商家、付款方式及已付款狀態也請核對。';
+    note.textContent+=categorySuggested?' 建議分類：'+data.category+'，可自行更改。':' 無法確定支出分類，請自行選擇。';
+    if(!methodSuggested)note.textContent+=' 付款方式尚待確認。';
     review.appendChild(note);
     if(data.candidates?.length&&!data.foreignCurrency){
       const label=document.createElement('label');label.textContent='其他辨識候選（點選帶入金額）';
@@ -112,7 +135,7 @@
       for(const c of data.candidates){const opt=document.createElement('option');opt.value=String(c.amount);opt.textContent='¥ '+Number(c.amount).toLocaleString('zh-TW')+' · '+c.label+'（'+c.line.slice(0,80)+'）';select.appendChild(opt)}
       select.onchange=()=>{if(select.value)f.elements.amount.value=select.value};label.appendChild(select);review.appendChild(label);
     }
-    const details=document.createElement('details'),summary=document.createElement('summary'),original=document.createElement('textarea');summary.textContent='查看收據辨識原文';original.readOnly=true;original.rows=8;original.style.cssText='width:100%;font:14px/1.5 system-ui,sans-serif;white-space:pre-wrap';original.value=raw.filter(Boolean).join('\n\n--- 第二次辨識 ---\n\n')||'沒有讀取到文字，請重新拍照或手動登錄。';details.append(summary,original);review.appendChild(details);document.querySelector('#editorFields').appendChild(review);
+    const details=document.createElement('details'),summary=document.createElement('summary'),original=document.createElement('textarea');summary.textContent='查看收據辨識原文';original.readOnly=true;original.rows=8;original.style.cssText='width:100%;font:14px/1.5 system-ui,sans-serif;white-space:pre-wrap';original.value=raw.filter(Boolean).map((value,i)=>'--- 第 '+(i+1)+' 次辨識 ---\n'+value).join('\n\n')||'沒有讀取到文字，請重新拍照或手動登錄。';details.append(summary,original);review.appendChild(details);document.querySelector('#editorFields').appendChild(review);
   }
   file.onchange=async()=>{
     const image=file.files?.[0];if(!image)return;scan.disabled=gallery.disabled=true;scan.textContent='辨識中，首次載入可能較久…';
