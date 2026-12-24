@@ -85,4 +85,45 @@ function canShip(lines,rows){
   }
   return [...totals].every(([key,move])=>{const [batch,material]=JSON.parse(key),row=rows.find(x=>x.batch===batch&&x.material===material);return (move.knownQty===0||row.remainingQty!==null&&move.knownQty<=row.remainingQty+1e-8)&&validStockMovement(move,row,true)});
 }
-if(typeof module!=='undefined')module.exports={calculateInventory,annualContainers,canShip,purchaseWeightKg,purchaseCount,rawPurchaseEditAllowed,validStockMovement,hasStock,stockLabel};
+function calculateOverviewWeights({orders=[],processing={},containers=[],sales=[],legacy=[]}={}){
+  const result={receivedKg:0,inventoryKg:0,loadableKg:0,soldKg:0,shippedKg:0,lossKg:0,preparingKg:0,pendingWeightCount:0,partialCount:0,unreceivedCount:0,legacyCount:0,unlinkedCount:0,unknownSaleWeights:0,unknownShipWeights:0};
+  const idSet=new Set(orders.filter(o=>o.id).map(o=>o.id));
+  const shipped=containers.filter(c=>c.status==='已出貨').flatMap(c=>c.lines||[]);
+  const old=legacy.filter(s=>['已出貨','已到港','完成'].includes(s.status));
+  const preparing=containers.filter(c=>c.status==='備貨中').flatMap(c=>c.lines||[]);
+  result.preparingKg=[...preparing,...legacy.filter(c=>c.status==='備貨中')].reduce((n,x)=>n+(positive(x.weight)||0),0);
+  result.unlinkedCount=sales.filter(s=>!idSet.has(s.batch)).length+shipped.filter(s=>!idSet.has(s.batch)).length+old.filter(s=>!idSet.has(s.purchaseId)).length;
+  const rows=calculateInventory({orders,processing,containers,sales,legacy});
+  for(const order of orders){
+    if(order.received!=='已入庫'){if(order.received==='部分入庫')result.partialCount++;else result.unreceivedCount++;continue}
+    if(!order.id){result.pendingWeightCount++;continue}
+    const raw=purchaseWeightKg(order);
+    if(raw!==null)result.receivedKg+=raw;
+    const entries=Array.isArray(processing[order.id])?processing[order.id]:[];
+    const entryWeights=entries.map(e=>positive(e.weight)),used=entryWeights.reduce((n,v)=>n+(v||0),0);
+    const invalidEntries=entryWeights.some(v=>v===null)||(raw!==null&&used>raw+1e-8);
+    const loss=entries.filter(e=>e.kind==='損耗').reduce((n,e)=>n+(positive(e.weight)||0),0);
+    result.lossKg+=loss;
+    const sold=sales.filter(x=>x.batch===order.id),sent=shipped.filter(x=>x.batch===order.id),oldSent=old.filter(x=>x.purchaseId===order.id);
+    if(oldSent.length)result.legacyCount++;
+    result.soldKg+=sold.reduce((n,x)=>n+(positive(x.weight)||0),0);
+    result.shippedKg+=[...sent,...oldSent].reduce((n,x)=>n+(positive(x.weight)||0),0);
+    result.unknownSaleWeights+=sold.filter(x=>positive(x.weight)===null).length;
+    result.unknownShipWeights+=[...sent,...oldSent].filter(x=>positive(x.weight)===null).length;
+    const batchRows=rows.filter(r=>r.batch===order.id);
+    const orphanMaterial=[...sold,...sent].some(x=>!batchRows.some(r=>r.material===x.material));
+    const rawRow=batchRows.find(r=>r.material==='__raw__');
+    const exhausted=!!rawRow&&rawRow.remainingQty===0&&!rawRow.bad;
+    const moved=stockTotal([...sold,...sent,...oldSent],'weight');
+    const remainder=raw===null||moved===null?null:raw-loss-moved;
+    if(exhausted&&!invalidEntries&&!orphanMaterial){/* entire count-based original is gone; zero remains even without measured sale weight */}
+    else if(invalidEntries||remainder===null||remainder < -1e-8){result.pendingWeightCount++}
+    else result.inventoryKg+=Math.max(0,remainder);
+    if(!invalidEntries&&!orphanMaterial&&!(remainder!==null&&remainder < -1e-8)){
+      result.loadableKg+=batchRows.filter(r=>!r.bad&&r.remaining!==null).reduce((n,r)=>n+r.remaining,0);
+    }
+    if(orphanMaterial)result.unlinkedCount++;
+  }
+  return result;
+}
+if(typeof module!=='undefined')module.exports={calculateInventory,annualContainers,canShip,purchaseWeightKg,purchaseCount,rawPurchaseEditAllowed,validStockMovement,hasStock,stockLabel,calculateOverviewWeights};
