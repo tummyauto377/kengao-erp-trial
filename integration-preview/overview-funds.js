@@ -47,7 +47,7 @@ function buildDailyReport({date,orders=[],expenses=[],sales=[],containers=[],leg
   const sum=(a,f)=>a.reduce((s,x)=>s+(f(x)??0),0);
   const calc=(q,p)=>number(q)===null||number(p)===null?null:number(q)*number(p);
   const settled=['已出貨','已到港','完成'];
-  const todayOrders=orders.filter(o=>o.date===date),todayExpenses=expenses.filter(e=>e.date===date),todaySales=sales.filter(s=>s.date===date),receipts=sales.filter(s=>s.paid&&s.paidDate===date);
+  const todayOrders=orders.filter(o=>o.date===date),todayExpenses=expenses.filter(e=>e.date===date),todaySales=sales.filter(s=>s.date===date);
   const todayContainers=containers.filter(c=>c.date===date),todayLegacy=legacy.filter(c=>c.date===date);
   const out=['【建剛貿易｜每日營運紀錄】',date+'（日本時間）',''];
   const line=(x)=>out.push('・'+x);
@@ -64,9 +64,8 @@ function buildDailyReport({date,orders=[],expenses=[],sales=[],containers=[],leg
   if(selected.has('domestic')){
   heading('國內販售｜'+todaySales.length+' 筆｜已確認合計 '+yen(sum(todaySales,s=>calc(s.saleQty??s.weight,s.unit))));
   if(!todaySales.length)line('無紀錄');
-  for(const s of todaySales)line([s.batch||'未填單號',s.materialName||'未填品項',s.buyer||'未填買家',quantity(number(s.saleQty??s.weight),saleUnitType(s))+' × '+yen(number(s.unit)),yen(calc(s.saleQty??s.weight,s.unit)),weight(number(s.weight)),s.paid?'已收款':'待收款'].join('｜'));
+  for(const s of todaySales)line([s.materialName||'未填商品',s.buyer||'未填買方',quantity(number(s.saleQty??s.weight),saleUnitType(s)),weight(number(s.weight)),yen(calc(s.saleQty??s.weight,s.unit))].join('｜'));
   if(todaySales.some(s=>calc(s.saleQty??s.weight,s.unit)===null))out.push('部分販售金額待確認。');
-  out.push('當日實際售款收入（按收款日期）：'+yen(sum(receipts,s=>calc(s.saleQty??s.weight,s.unit)))+'／'+receipts.length+' 筆');
   }
   if(selected.has('shipment')){
   heading('貨櫃出貨｜'+todayContainers.length+' 筆新版，'+todayLegacy.length+' 筆舊版');
@@ -88,7 +87,7 @@ function buildDailyReport({date,orders=[],expenses=[],sales=[],containers=[],leg
     heading('目前庫存快照（產生日報當下、非歷史月底）');
     if(stock){out.push('庫存剩餘總重（已確認）：'+weight(stock.inventoryKg),'可裝櫃商品重量（已確認）：'+weight(stock.loadableKg));if(stock.pendingWeightCount||stock.partialCount||stock.legacyCount||stock.unlinkedCount)out.push('備註：部分庫存重量或入庫／出貨連動待核對，不列入未確認重量。')}else line('庫存資料待確認');
   }
-  if(selected.has('domestic')||selected.has('expense'))out.push('','※ 按單據日期彙整；未付款／未收款不等於現金支出／收入。');
+  if(selected.has('expense'))out.push('','※ 按單據日期彙整；未付款／未收款不等於現金支出／收入。');
   return out.join('\n');
 }
 /* On-device daily text report. It reads records, never uploads or changes them. */
