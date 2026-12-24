@@ -17,7 +17,7 @@
   const fmt=n=>Number(n).toLocaleString('zh-TW',{maximumFractionDigits:3})+' kg';
   function refresh(){
     try{
-      const needStock=sections.includes('stock'),processing=needStock?read('kengo-integration-preview-processing-v1',{}):{},sales=needStock||sections.includes('domestic')?read('kengo-preview-domestic-sales-v1',[]):[],containers=needStock||sections.includes('shipment')?read('kengo-preview-containers-v1',[]):[];
+      const processing=read('kengo-integration-preview-processing-v1',{}),sales=read('kengo-preview-domestic-sales-v1',[]),containers=read('kengo-preview-containers-v1',[]);
       if(!processing||Array.isArray(processing)||typeof processing!=='object'||!Array.isArray(sales)||!Array.isArray(containers))throw Error('invalid stock records');
       const x=calculateOverviewWeights({orders:db.orders,processing,sales,containers,legacy:db.shipments});
       const detail=[['累計已入庫原始重量',x.receivedKg],['國內販售已扣重量',x.soldKg],['貨櫃已出貨重量',x.shippedKg],['已登記損耗重量',x.lossKg],['備貨中（尚未扣除）',x.preparingKg]];
@@ -105,7 +105,7 @@ function buildDailyReport({date,orders=[],expenses=[],sales=[],containers=[],leg
     const sections=[...panel.querySelectorAll('.daily-report-section:checked')].map(x=>x.value);
     if(!sections.length){output.value='';copy.disabled=true;status.textContent='請至少勾選一項日報內容。';return}
     try{
-      const processing=read('kengo-integration-preview-processing-v1',{}),sales=read('kengo-preview-domestic-sales-v1',[]),containers=read('kengo-preview-containers-v1',[]);
+      const needStock=sections.includes('stock'),processing=needStock?read('kengo-integration-preview-processing-v1',{}):{},sales=needStock||sections.includes('domestic')?read('kengo-preview-domestic-sales-v1',[]):[],containers=needStock||sections.includes('shipment')?read('kengo-preview-containers-v1',[]):[];
       if(!processing||Array.isArray(processing)||typeof processing!=='object'||!Array.isArray(sales)||!Array.isArray(containers))throw Error('invalid records');
       const stock=needStock?calculateOverviewWeights({orders:db.orders,processing,sales,containers,legacy:db.shipments}):null;
       output.value=buildDailyReport({date:date.value,orders:db.orders,expenses:db.expenses,sales,containers,legacy:db.shipments,stock,sections});copy.disabled=false;status.textContent='已產生，可複製傳送。';
