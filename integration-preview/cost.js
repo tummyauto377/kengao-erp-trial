@@ -20,12 +20,12 @@ function inventory(orders,shipments) {
   return {total,uncertain};
 }
 function receiptLines(text){
-  return String(text||'').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g,'').split(/\r?\n/).map(x=>x.trim().replace(/([一-龯ぁ-んァ-ヶ])\s+(?=[一-龯ぁ-んァ-ヶ])/g,'$1')).map(x=>x.replace(/(\d)\s*,\s*(?=\d)/g,'$1,')).map(x=>x.replace(/([¥￥\\$])\s*(\d+(?: +\d+)+)(?=\s*(?:円|JPY|元)?\s*$)/gi,(_,mark,digits)=>{const parts=digits.split(/ +/);return parts.every(p=>p.length===1)||(parts[0].length<=3&&parts.slice(1).every(p=>p.length===3))?mark+parts.join(''):mark+digits})).filter(Boolean);
+  return String(text||'').normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g,'').split(/\r?\n/).map(x=>x.trim().replace(/([一-龯ぁ-んァ-ヶ])\s+(?=[一-龯ぁ-んァ-ヶ])/g,'$1')).map(x=>x.replace(/(\d)\s*,\s*(?=\d)/g,'$1,')).map(x=>x.replace(/([¥￥\\$])\s*(\d{1,3}(?:,\s*\d(?:[ \t]*\d){2})+)(?=\s*(?:円|JPY|元)?\s*[-−–—ー]?\s*$)/gi,(_,mark,digits)=>mark+digits.replace(/[ \t]+/g,''))).map(x=>x.replace(/([¥￥\\$])\s*(\d+(?: +\d+)+)(?=\s*(?:円|JPY|元)?\s*[-−–—ー]?\s*$)/gi,(_,mark,digits)=>{const parts=digits.split(/ +/);return parts.every(p=>p.length===1)||(parts[0].length<=3&&parts.slice(1).every(p=>p.length===3))?mark+parts.join(''):mark+digits})).filter(Boolean);
 }
 function receiptMoneyTokens(text){
   // Several ungrouped numbers following a currency symbol are ambiguous.
   // Valid OCR digit spacing and thousands separators were normalized above.
-  if(/[¥￥\\$]\s*\d+(?: +\d+)+(?=\s*(?:円|JPY|元)?\s*$)/i.test(text))return [];
+  if(/[¥￥\\$]\s*\d+(?: +\d+)+(?=\s*(?:円|JPY|元)?\s*[-−–—ー]?\s*$)/i.test(text))return [];
   const tokens=[];
   const pattern=/\d+(?:[, ]\d{3})*(?:\.\d{1,2})?/g;
   for(const m of text.matchAll(pattern)){
@@ -38,6 +38,7 @@ function receiptMoneyTokens(text){
     tokens.push({amount,marked});
   }
   const currency=tokens.filter(t=>t.marked);
+  if(!currency.length&&/(?:[¥￥\\$]|\bJPY\b|\bTWD\b)/i.test(text))return [];
   return currency.length?currency:tokens;
 }
 function receiptDate(lines){
@@ -45,6 +46,13 @@ function receiptDate(lines){
   const valid=(y,m,d)=>{y=Number(y);m=Number(m);d=Number(d);const dt=new Date(Date.UTC(y,m-1,d));return y>=1989&&y<=2100&&dt.getUTCFullYear()===y&&dt.getUTCMonth()===m-1&&dt.getUTCDate()===d?String(y)+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'):''};
   for(const m of text.matchAll(/(?:^|[^\d])(20\d{2})\s*[\/.年-]\s*(\d{1,2})\s*[\/.月-]\s*(\d{1,2})(?!\d)/gm)){const d=valid(m[1],m[2],m[3]);if(d)return d}
   for(const m of text.matchAll(/(?:令和|(?:^|[\s(])R)\s*(元|\d{1,2})\s*[\/.年-]\s*(\d{1,2})\s*[\/.月-]\s*(\d{1,2})(?!\d)/gim)){const d=valid(2018+(m[1]==='元'?1:Number(m[1])),m[2],m[3]);if(d)return d}
+  // Toll operators also print a Gregorian two-digit year, often preceded by an apostrophe.
+  const toll=/NEXCO|有料道路|通行券|通行料金|料金所|料金徴収所/.test(text);
+  for(const m of text.matchAll(/(?:^|[^\d'’‘])(['’‘]?)[ \t]*(\d[ \t]*\d)\s*年\s*(\d(?:[ \t]*\d)?)\s*月\s*(\d(?:[ \t]*\d)?)\s*日/gm)){
+    if(!toll&&!m[1])continue;
+    const yy=Number(m[2].replace(/\s/g,''));if(yy>49)continue;
+    const d=valid(2000+yy,m[3].replace(/\s/g,''),m[4].replace(/\s/g,''));if(d)return d;
+  }
   return '';
 }
 function receiptMetadata(lines){
@@ -59,17 +67,20 @@ function receiptMetadata(lines){
   ].filter(x=>x[1]);
   const category=matches.length===1?matches[0][0]:'';
   const merchantLines=lines.filter(x=>x.length<=80&&!/お支払|ご利用|ありがとう|領収書|登録番号|電話|TEL|〒|https?:|消費税|合計|[¥￥]|役務|現金/.test(x));
-  const merchant=merchantLines.find(x=>/道路公社|道路株式会社|NEXCO\s*(?:中日本|西日本|東日本)|(?:株式会社|有限会社|合同会社)|[一-龯ぁ-んァ-ヶA-Za-z]{2,}(?:商店|商事|石油|商会|郵便局)$/.test(x))||'';
-  const place=lines.find(x=>x.length<=70&&!/通行券|領収書|ありがとう|登録番号|電話|TEL|〒|[¥￥]/.test(x)&&/(?:トンネル|有料道路|料金徴収所|料金所)/.test(x))||'';
+  const merchantCandidates=[...new Set(merchantLines.filter(x=>!/\d{3}|停止|ください|お問い合わせ|お問合せ/.test(x)&&/道路公社|道路株式会社|(?:株式会社|有限会社|合同会社)|[一-龯ぁ-んァ-ヶA-Za-z]{2,}(?:商店|商事|石油|商会|郵便局)$/.test(x)))];
+  const brand=merchantLines.find(x=>/NEXCO\s*(?:中日本|西日本|東日本)/.test(x))||'';
+  const merchant=merchantCandidates.length===1?merchantCandidates[0]:merchantCandidates.length===0?brand:'';
+  const road=lines.map(x=>x.match(/^現金\s*(.+?)(?:\s*[¥￥\\])/)).find(m=>m&&/(?:高速|道路|トンネル)$/.test(m[1]))?.[1]?.trim()||'';
+  const place=lines.find(x=>x.length<=70&&!/通行券|領収書|ありがとう|登録番号|電話|TEL|〒|停止|ください|[¥￥]|\d{3}/.test(x)&&/(?:トンネル|有料道路|料金徴収所|料金所)/.test(x))||'';
   let name='';
-  if(category==='過路費'){const route=place.replace(/(?:有料道路|料金徴収所|料金所|通行料金|通行料)\s*$/,'');name=route?route+'通行費':'道路通行費'}
+  if(category==='過路費'){const route=road||place.replace(/^料金所\s*/,'').replace(/(?:有料道路|料金徴収所|料金所|通行料金|通行料)\s*$/,'').trim();name=route?route+'通行費':'道路通行費'}
   if(category==='油費')name='加油費';
   if(category==='運費')name='運費';
   if(category==='維修')name='車輛維修／保養';
   if(category==='餐費')name='餐費';
   const methodLines=lines.filter(x=>!/不可|利用可能|利用可|以外|お使いいただけ|ご利用いただけ/.test(x));
   const methods=[
-    ['現金',methodLines.some(x=>/^(?:お支払(?:い)?方法[:： ]*)?現金(?:支払|払い|決済|[:：\s¥￥\\]|\d|$)/.test(x))],
+    ['現金',methodLines.some(x=>/^(?:お支払(?:い)?方法[:： ]*)?現金(?:支払|払い|決済|[:：\s¥￥\\]|\d|$)/.test(x)||/^\(\s*現金\s*\)$/.test(x)||(toll&&/^現金.+[¥￥\\]/.test(x)))],
     ['信用卡',methodLines.some(x=>/^(?:お支払(?:い)?方法[:： ]*)?(?:クレジット(?:カード)?|カード支払|カード決済)(?:[:：\s¥￥\\]|\d|$)/i.test(x))],
     ['電子支付',methodLines.some(x=>/^(?:お支払(?:い)?方法[:： ]*)?(?:電子マネー|交通系IC|PayPay|Suica|PASMO|QUICPay|楽天ペイ)(?:[:：\s¥￥\\]|\d|$)/i.test(x))],
     ['轉帳',methodLines.some(x=>/^(?:お支払(?:い)?方法[:： ]*)?(?:銀行振込|振込|口座振替)(?:[:：\s¥￥\\]|\d|$)/.test(x))]
